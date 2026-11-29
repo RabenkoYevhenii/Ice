@@ -158,12 +158,22 @@ final class MenuBarItemSpacingManager {
 
         try? await Task.sleep(for: .milliseconds(100))
 
-        // On macOS 27 this lists only the applications that publish an item, so an application
-        // whose item is concealed is not here and is not relaunched: its items keep the old
-        // spacing until it is restarted for some other reason. Decided 2026-11-04 — force
-        // quitting a hidden Slack or Telegram costs the user more than an even bar does.
         let items = await MenuBarItem.getMenuBarItems(option: .activeSpace)
-        let pids = Set(items.map { $0.sourcePID ?? $0.ownerPID })
+        var pids = Set(items.map { $0.sourcePID ?? $0.ownerPID })
+
+        if #available(macOS 27.0, *) {
+            // A concealed application publishes no item on macOS 27, so the read above misses
+            // it and it would keep the old spacing. Ice still knows it from the saved layout and
+            // the items it remembers, so it is relaunched too. Concealer27 shows an application
+            // while it creates its item and conceals it again afterwards.
+            pids.formUnion(Self.pidsOfKnownItemOwners27())
+            // MenuBarAgent draws the system items and holds the concealment assertions. Quitting
+            // it does not re-apply the spacing (measured on 27.2.1) and would reveal every
+            // hidden item, so it is never relaunched here.
+            for agent in NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.MenuBarAgent") {
+                pids.remove(agent.processIdentifier)
+            }
+        }
 
         var failedApps = [String]()
 
@@ -219,6 +229,30 @@ final class MenuBarItemSpacingManager {
         if !failedApps.isEmpty {
             throw GroupedRelaunchError(failedApps: failedApps)
         }
+    }
+
+    /// The running applications that Ice's macOS 27 layout or remembered items name, whether
+    /// or not their items are on the bar right now.
+    @available(macOS 27.0, *)
+    private static func pidsOfKnownItemOwners27() -> Set<pid_t> {
+        var bundleIDs = Set<String>()
+        if let layout = Defaults.dictionary(forKey: .macOS27Layout) {
+            bundleIDs.formUnion(layout.keys)
+        }
+        if let remembered = Defaults.dictionary(forKey: .macOS27RememberedItems) {
+            bundleIDs.formUnion(remembered.keys)
+        }
+        var pids = Set<pid_t>()
+        for application in NSWorkspace.shared.runningApplications {
+            guard
+                let bundleID = application.bundleIdentifier,
+                bundleIDs.contains(bundleID)
+            else {
+                continue
+            }
+            pids.insert(application.processIdentifier)
+        }
+        return pids
     }
 }
 
