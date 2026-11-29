@@ -50,14 +50,8 @@ struct GeneralSettingsPane: View {
             IceSection {
                 rehideOptions
             }
-            if #unavailable(macOS 27.0) {
-                IceSection {
-                    spacingOptions
-                }
-            } else {
-                IceSection {
-                    spacingUnavailable
-                }
+            IceSection {
+                spacingOptions
             }
         }
     }
@@ -270,35 +264,14 @@ struct GeneralSettingsPane: View {
 
     // MARK: Spacing Options
 
-    /// Says why macOS 27 is not offered the spacing control, rather than leaving a gap where a
-    /// setting used to be.
+    /// The item spacing control.
     ///
-    /// AppKit reads `NSStatusItemSpacing` as a status item is created and never again, so the
-    /// only way to change the gap is to quit and start every application that has an item.
-    /// Nothing cheaper works: `killall MenuBarAgent` does not re-apply it, although MenuBarAgent
-    /// is what draws the items on macOS 27 (measured 2026-11-04). And a concealed application
-    /// publishes no item at all there, so it is not in the list to relaunch and keeps the old
-    /// spacing until it restarts for some other reason — the bar carries two spacings at once,
-    /// and evening it out would mean force quitting applications the user cannot see. The user's
-    /// call, 2026-11-05: relaunching everything to move the icons two points is not a trade worth
-    /// offering, so the control is gone rather than present and disappointing.
-    ///
-    /// ``MenuBarItemSpacingManager`` stays as it is for macOS 26, where a relaunch reaches every
-    /// application that has an item.
-    @ViewBuilder
-    private var spacingUnavailable: some View {
-        Text("Menu bar item spacing")
-            .annotation(
-                """
-                macOS 27 fixes an item's spacing when its application creates it, so changing it \
-                would mean quitting and starting every application that has one — and an \
-                application whose item is hidden publishes nothing to relaunch, so it would keep \
-                the old spacing regardless. Ice does not offer it here.
-                """,
-                spacing: 2
-            )
-    }
-
+    /// On macOS 27 AppKit still honours `NSStatusItemSpacing`, but only as an application creates
+    /// its status item: a relaunched application's item is wider or narrower by the change, while
+    /// the 6 pt gap MenuBarAgent puts between items stays fixed (measured on 27.2.1 (26B131),
+    /// 2026-11-29). `killall MenuBarAgent` does not re-apply it. So the control works there as it
+    /// does on earlier releases, by relaunching every application with an item, including the
+    /// concealed ones (see ``MenuBarItemSpacingManager``).
     @ViewBuilder
     private var spacingOptions: some View {
         LabeledContent {
@@ -340,10 +313,7 @@ struct GeneralSettingsPane: View {
                 }
             }
         }
-        .annotation(
-            "Applying this setting will relaunch all apps with menu bar items. Some apps may need to be manually relaunched.",
-            spacing: 2
-        )
+        .annotation(LocalizedStringKey(spacingAnnotation), spacing: 2)
         .annotation(spacing: 10) {
             CalloutBox(
                 "Note: You may need to log out and back in for this setting to apply properly.",
@@ -353,6 +323,14 @@ struct GeneralSettingsPane: View {
         .onAppear {
             tempItemSpacingOffset = settings.itemSpacingOffset
         }
+    }
+
+    private var spacingAnnotation: String {
+        let base = "Applying this setting will relaunch all apps with menu bar items. Some apps may need to be manually relaunched."
+        if #available(macOS 27.0, *) {
+            return base + " Hidden apps are relaunched too, and appear briefly while their items are recreated."
+        }
+        return base
     }
 
     private func applyTempItemSpacingOffset() {
